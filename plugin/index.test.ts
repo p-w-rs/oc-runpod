@@ -4,8 +4,9 @@ import { spawn } from "node:child_process"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
-import { PolicyStore, Vault } from "oc-secure-kit"
+import { PolicyStore, ToolEnv, Vault } from "oc-secure-kit"
 import plugin, { createPlugin, parseOptions, PLUGIN_ID } from "./index.js"
 import { startFakeRunpod, type FakeRunpod } from "./testrunpod.js"
 import { startSshd, type TestSshd } from "./testsshd.js"
@@ -13,7 +14,10 @@ import { startSshd, type TestSshd } from "./testsshd.js"
 const dirs: string[] = []
 let fake: FakeRunpod
 let sshd: TestSshd
-before(async () => { sshd = await startSshd(); fake = await startFakeRunpod({ sshd }) })
+/** The plugin's own ssh, scp, sftp and rsync, installed once per tools version and shared by the test runs. */
+const TOOLS_DIR = fileURLToPath(new URL("../.local/test-tools/", import.meta.url))
+const tools = () => new ToolEnv({ plugin: "oc-runpod", manifestDir: fileURLToPath(new URL("../tools/", import.meta.url)), dir: TOOLS_DIR })
+before(async () => { await tools().ensure(line => console.log(line)); sshd = await startSshd(); fake = await startFakeRunpod({ sshd }) })
 after(async () => { await fake.stop(); await sshd.stop(); await Promise.all(dirs.map(dir => rm(dir, { recursive: true, force: true }))) })
 
 type Effect = "allow" | "ask" | "deny"
@@ -33,7 +37,7 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
   const rebuild = () => { tools.clear(); for (const transform of transforms) transform({ add: (tool: Tool) => tools.set(tool.name, tool) }) }
   const rebuildSkills = () => { skills.length = 0; for (const transform of skillTransforms) transform({ add: (skill: any) => skills.push(skill) }) }
   const ctx = {
-    options: { dataDirectory: dir, mcpUrl: fake.mcpUrl, apiUrl: fake.base, ...options },
+    options: { dataDirectory: dir, toolsDirectory: TOOLS_DIR, mcpUrl: fake.mcpUrl, apiUrl: fake.base, ...options },
     session: { get: async () => ({ parentID: undefined }), hook: async () => ({ dispose: async () => {} }) },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
@@ -74,22 +78,28 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
     const text = event.result.content
     try { return JSON.parse(text) } catch { return text }
   }
-  /** Runs a command through the native shell path: execute.before, shell create.before, a real sh, execute.after. */
-  const shell = async (command: string, agent = "build") => {
+  /**
+   * Runs a command through the native shell path: execute.before, shell create.before, a real sh, execute.after.
+   * Like OpenCode, the hook gets the shell's whole environment (`path` replaces the server's PATH); `env` in the result
+   * lists only what the plugin changed.
+   */
+  const shell = async (command: string, agent = "build", path = process.env.PATH ?? "") => {
     const c = context(agent)
     const input = { command, description: "test" }
     for (const hook of hooks.before) await hook({ tool: "shell", ...c, input })
-    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: {} as Record<string, string | undefined> }
+    const base = { ...process.env, PATH: path } as Record<string, string | undefined>
+    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: { ...base } }
     for (const hook of hooks.shell) await hook(create)
+    const changed = Object.fromEntries(Object.entries(create.env).filter(([key, value]) => base[key] !== value)) as Record<string, string | undefined>
     const { exit, output } = await new Promise<{ exit: number; output: string }>((resolve, reject) => {
-      const child = spawn("/bin/sh", ["-c", command], { cwd: dir, env: { ...process.env, ...create.env } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
+      const child = spawn("/bin/sh", ["-c", command], { cwd: dir, env: create.env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
       let output = ""
       child.stdout.on("data", chunk => { output += chunk }); child.stderr.on("data", chunk => { output += chunk })
       child.on("error", reject)
       child.on("close", code => resolve({ exit: code ?? -1, output }))
     })
     const event = await finish({ tool: "shell", id: c.id, input, status: "completed", result: { output: { exitCode: exit, wallTimeSeconds: 0.01, output }, content: [{ type: "text", text: output }], metadata: { status: "completed", truncated: false, exit } } })
-    return { exit, text: event.result.content[0].text as string, env: create.env }
+    return { exit, text: event.result.content[0].text as string, env: changed }
   }
   const signIn = async (id: string, as: string, team?: string) => {
     await call("runpod_account_upsert", { id, ...(team && { team }) })
@@ -181,6 +191,20 @@ test("SSH into a pod with the agent's own ssh and rsync; plain commands untouche
   assert.match(synced.text, /payload/)
   const key = (await (await h.vault()).get("team", "ssh-key"))!
   assert.ok(!synced.text.includes(key.split("\n")[1]!), "the key never shows up in output")
+  // In a shell whose PATH has only the OS folders, pod commands run the plugin's own ssh, scp and rsync.
+  const shims = join(await tools().root(), "shims")
+  const bare = "/usr/bin:/bin"
+  const own = await h.shell([
+    "command -v ssh scp sftp rsync", "ssh -V 2>&1",
+    `rsync -a -e "ssh -F '$RUNPOD_SSH_CONFIG'" --rsync-path='${(await tools().bin("rsync"))!}' data.txt rp-team-train-1:${sshd.home}/own.txt`,
+    `scp -q -F "$RUNPOD_SSH_CONFIG" data.txt rp-team-train-1:${sshd.home}/own-scp.txt`,
+    `ssh -F "$RUNPOD_SSH_CONFIG" rp-team-train-1 cat ${sshd.home}/own.txt ${sshd.home}/own-scp.txt`,
+  ].join(" && "), "build", bare)
+  assert.equal(own.exit, 0, own.text)
+  assert.deepEqual(own.text.split("\n").slice(0, 4), ["ssh", "scp", "sftp", "rsync"].map(name => join(shims, name)))
+  assert.match(own.text, /^OpenSSH_10\./m, "conda-forge's OpenSSH")
+  assert.equal(own.text.match(/^payload$/gm)?.length, 2, own.text)
+  assert.equal(own.env.PATH, `${shims}:${bare}`)
   const plain = await h.shell("echo hello")
   assert.deepEqual(plain.env, {}, "commands that do not reference the config get nothing")
   // A pod without port 22: explained, and runpod_ssh_setup fixes it (restart asks).

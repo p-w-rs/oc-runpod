@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { exitCode, RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
 import { podAlias, SSH_KEY, type Account } from "./model.js"
-import { publicKeyOf, type PodRecord, type RunpodService } from "./service.js"
+import { PLUGIN_ID, publicKeyOf, type PodRecord, type RunpodService } from "./service.js"
 
 /** Shell commands reference this to reach pods: ssh -F "$RUNPOD_SSH_CONFIG" <alias>. */
 export const SSH_CONFIG_VAR = "RUNPOD_SSH_CONFIG"
@@ -140,8 +140,11 @@ export class PodDirectory {
       if (key) { await runDir.write(join("keys", account), key.endsWith("\n") ? key : `${key}\n`); secrets = true }
       else notes.push(`${account} has no plugin SSH key yet: runpod_ssh_setup account=${account}.`)
     }
+    // The plugin's own ssh, scp, sftp and rsync first on this command's PATH.
+    const shims = await this.service.tools.shims().catch(() => undefined)
+    if (!shims) notes.push(`${PLUGIN_ID} is still installing its own ssh and rsync (once per version, a few minutes); this command used the ones on this computer, if any.`)
     const config = renderPodConfig(entries, { keysDir, knownHosts: join(this.service.dir, "known_hosts") })
-    return { env: { [SSH_CONFIG_VAR]: await runDir.write("ssh_config", config) }, notes, secrets, runDir }
+    return { env: { [SSH_CONFIG_VAR]: await runDir.write("ssh_config", config) }, notes, secrets, runDir, ...(shims && { path: [shims] }) }
   }
 }
 

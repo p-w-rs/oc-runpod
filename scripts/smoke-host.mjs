@@ -41,6 +41,12 @@ if (process.argv.includes("--snapshot")) {
   await verifyRelease(pluginPath)
   console.log(`Using snapshot ${pluginPath}`)
 }
+// The plugin's own ssh and rsync, from the loaded copy's tools/ (what the installer does), shared with the tests.
+const { ToolEnv } = await import("oc-secure-kit")
+const toolsDir = path.join(root, ".local", "test-tools")
+const ownTools = new ToolEnv({ plugin: "oc-runpod", manifestDir: path.join(pluginPath, "tools"), dir: toolsDir })
+await ownTools.ensure(line => console.log(line))
+const ownSsh = path.join(await ownTools.root(), "shims", "ssh")
 
 const calls = [
   { name: "runpod_account_upsert", input: { id: "work", team: "Acme Team", label: "Work" } },
@@ -49,7 +55,7 @@ const calls = [
   { name: "runpod_ssh_setup", input: { account: "work" } },
   { name: "runpod_find_actions", input: { query: "gpu types" } },
   { name: "runpod_run", input: { action: "create-pod", arguments: { body: { name: "smoke-pod", image: "runpod/base", cpu: { id: "cpu3c", vcpuCount: 2 }, ports: ["22/tcp"], startSsh: true } } } },
-  { name: "shell", input: { description: "SSH into the pod", command: `ssh -F "$RUNPOD_SSH_CONFIG" rp-work-smoke-pod 'echo SMOKE_SSH_OK'` } },
+  { name: "shell", input: { description: "SSH into the pod", command: `command -v ssh; ssh -F "$RUNPOD_SSH_CONFIG" rp-work-smoke-pod 'echo SMOKE_SSH_OK'` } },
   { name: "shell", input: { description: "Plain command", command: "env | grep -c '^RUNPOD_SSH_CONFIG=' || true" } },
 ]
 const toolResults = []
@@ -90,7 +96,7 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
 await writeFile(path.join(home, "config", "opencode", "opencode.json"), JSON.stringify({
   $schema: "https://opencode.ai/config.json", model: "probe/probe",
-  plugins: [{ package: pluginPath, options: { mcpUrl: runpod.mcpUrl, apiUrl: runpod.base } }],
+  plugins: [{ package: pluginPath, options: { mcpUrl: runpod.mcpUrl, apiUrl: runpod.base, toolsDirectory: toolsDir } }],
   providers: { probe: {
     package: "@opencode/ai/providers/openai-compatible",
     settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: "synthetic-not-a-secret" },
@@ -126,6 +132,7 @@ try {
   assert.match(all, /list-gpu-types/)
   assert.ok(runpod.calls.some(call => call.name === "create-pod"), "billable create ran after the prompt was approved")
   assert.match(all, /SMOKE_SSH_OK/, "the agent's own ssh reached the pod")
+  assert.ok(all.includes(ownSsh), `the command ran the plugin's own ssh (${ownSsh}), not the system's`)
   assert.match(toolResults.at(-1), /^0\b|"0\\n|\b0\n/, "a plain command gets nothing")
   const vault = await (await import("oc-secure-kit")).Vault.open({ dir: path.join(home, "data", "oc-runpod"), plugin: "oc-runpod" })
   const key = await vault.get("work", "api-key")

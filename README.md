@@ -44,6 +44,20 @@ just the pods named, with their current address, the plugin's key and per-pod
 host keys. The `runpod` skill covers prices, creating pods, volumes, SSH habits
 (detached jobs, `/workspace`), serverless and errors, plus RunPod's own guidance.
 
+## Its own tools
+
+oc-runpod brings its own `ssh`, `scp`, `sftp`, `rsync` and `ssh-keygen`: conda-forge
+packages installed with Pixi into `~/.local/share/oc-runpod/tools` (about 45 MB,
+once per version). `pixi run --locked install` sets them up, and the plugin repairs
+them when OpenCode loads it. Commands that use `$RUNPOD_SSH_CONFIG` run with these
+tools first on their PATH, and the plugin's SSH key is made with its own
+`ssh-keygen`, so pods work the same on every computer, even one without OpenSSH or
+rsync. The `rsync` on the pod is the pod's own. Everything else stays plain
+OpenCode with whatever your system has. If the tools are not installed yet (for
+example, the install ran offline), those commands use your system's ssh, with a
+note, while the plugin installs them. Nothing is installed system-wide, and old
+versions of the tools are removed automatically.
+
 ## Permissions
 
 Per account, for pods, serverless, storage, templates/keys/billing and other
@@ -59,11 +73,11 @@ writes allow. RunPod's own permissions still apply.
 Requires the current [OpenCode](https://opencode.ai) (2.4.2; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
-git clone https://github.com/p-w-rs/oc-runpod.git && cd oc-runpod
-pixi run --locked install          # runs the tests, then installs a verified snapshot into your OpenCode config
+pixi exec git clone https://github.com/p-w-rs/oc-runpod.git && cd oc-runpod   # git from conda-forge
+pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-Restart OpenCode (or `/reload`). Then open **Settings → RunPod** (or `/runpod` in a session) and add an account, or from a terminal: `pixi run signin personal`.
+OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → RunPod** (or `/runpod` in a session) and add an account, or from a terminal: `pixi run signin personal`.
 Agents can also set things up for you when you ask.
 
 ```sh
@@ -72,12 +86,13 @@ pixi run --locked rollback         # back to the previous snapshot
 pixi run --locked uninstall        # removes only this plugin's entry; your data stays
 ```
 
-Updating: `git pull && pixi run --locked install`. Accounts, sign-ins and permissions live in
+Updating: `pixi exec git pull && pixi run --locked install`. Accounts, sign-ins and permissions live in
 `~/.local/share/oc-runpod` and survive updates; move them between computers with **Export** / **Import** in the view.
 
 ## Development
 
 ```sh
-pixi run --locked test            # fake RunPod (sign-in, MCP, REST) + a real local sshd for ssh/rsync
+pixi run --locked test            # fake RunPod (sign-in, MCP, REST) + a real local sshd for ssh/rsync;
+                                  # installs the plugin's own tools once into .local/test-tools
 pixi run --locked smoke-host      # real OpenCode CLI (pinned in the script), scripted model, fake RunPod and sshd
 ```

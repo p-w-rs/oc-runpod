@@ -2,15 +2,18 @@ import { execFile } from "node:child_process"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { McpClient, PolicyStore, Redactor, startBrowserSignIn, Vault, type BrowserSignIn, type McpToolInfo, type PermissionBridge } from "oc-secure-kit"
+import { McpClient, PolicyStore, Redactor, startBrowserSignIn, ToolEnv, Vault, type BrowserSignIn, type McpToolInfo, type PermissionBridge } from "oc-secure-kit"
 import { API_KEY, DEFAULT_API, DEFAULT_MCP, SECRET_NAMES, SSH_KEY, type Account, type Discovery, type PodSummary } from "./model.js"
 import { AccountStore } from "./store.js"
 
 export const PLUGIN_ID = "oc-runpod"
-export const VERSION = "1.0.7"
+export const VERSION = "1.0.8"
 const SERVICE = "Runpod"
 const run = promisify(execFile)
+/** The plugin's own ssh, scp, sftp and rsync: a locked Pixi environment described in tools/ next to the plugin. */
+const TOOLS_MANIFEST = fileURLToPath(new URL("../tools/", import.meta.url))
 
 export interface SignInState {
   readonly account: string
@@ -51,6 +54,8 @@ export const summarize = (pod: PodRecord): PodSummary => ({
 export class RunpodService {
   readonly redactor = new Redactor()
   readonly signIns = new Map<string, SignInState>()
+  /** The plugin's own ssh, scp, sftp, rsync and ssh-keygen. */
+  readonly tools: ToolEnv
   #bridge?: PermissionBridge
   #redactorStale = false
   #mcp = new Map<string, McpClient>()
@@ -63,11 +68,14 @@ export class RunpodService {
     readonly policy: PolicyStore,
     readonly mcpUrl: string,
     readonly apiUrl: string,
-  ) {}
+    toolsDir?: string,
+  ) {
+    this.tools = new ToolEnv({ plugin: PLUGIN_ID, manifestDir: TOOLS_MANIFEST, dir: toolsDir ?? join(dir, "tools") })
+  }
 
-  static async open(dir: string, options: { mcpUrl?: string; apiUrl?: string } = {}): Promise<RunpodService> {
+  static async open(dir: string, options: { mcpUrl?: string; apiUrl?: string; toolsDir?: string } = {}): Promise<RunpodService> {
     const [store, vault, policy] = await Promise.all([AccountStore.open(dir), Vault.open({ dir, plugin: PLUGIN_ID }), PolicyStore.open(dir)])
-    const service = new RunpodService(dir, store, vault, policy, options.mcpUrl ?? DEFAULT_MCP, (options.apiUrl ?? DEFAULT_API).replace(/\/+$/, ""))
+    const service = new RunpodService(dir, store, vault, policy, options.mcpUrl ?? DEFAULT_MCP, (options.apiUrl ?? DEFAULT_API).replace(/\/+$/, ""), options.toolsDir)
     await service.refreshRedactor()
     vault.onChange(() => { service.#redactorStale = true })
     store.onChange(() => { service.#mcp.clear(); service.#catalog.clear() })
@@ -184,7 +192,9 @@ export class RunpodService {
     if (!key) {
       const dir = await mkdtemp(join(tmpdir(), "ocrp-"))
       try {
-        await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `oc-runpod:${account.id}`, "-f", join(dir, "key")])
+        // The plugin's own ssh-keygen (waits for its tools if they are still being installed).
+        const keygen = (await this.tools.binWhenReady("ssh-keygen", 5 * 60_000)) ?? "ssh-keygen"
+        await run(keygen, ["-q", "-t", "ed25519", "-N", "", "-C", `oc-runpod:${account.id}`, "-f", join(dir, "key")])
         key = await readFile(join(dir, "key"), "utf8")
       } finally { await rm(dir, { recursive: true, force: true }) }
       await this.vault.set(account.id, SSH_KEY, key)

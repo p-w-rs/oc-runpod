@@ -1,13 +1,13 @@
 [workspace]
 name = "oc-runpod"
-version = "1.0.7"
+version = "1.0.8"
 description = "RunPod (pods, serverless, storage, SSH into pods) for OpenCode agents"
 channels = ["conda-forge"]
 platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
 
 [dependencies]
 nodejs = "24.*"
-# Pinned for tests: a real OpenSSH and rsync. At runtime the agent's own ssh/rsync are used.
+# A real OpenSSH and rsync for the tests (a throwaway sshd as the pod). At runtime the plugin uses its own tools (tools/pixi.toml).
 openssh = "*"
 rsync = "*"
 

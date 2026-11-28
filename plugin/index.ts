@@ -18,13 +18,18 @@ export interface RunpodOptions {
   readonly mcpUrl?: string
   /** RunPod API base; default https://api.runpod.io. For tests. */
   readonly apiUrl?: string
+  /** Absolute path for the plugin's own ssh, scp, sftp and rsync; default `<dataDirectory>/tools`. */
+  readonly toolsDirectory?: string
 }
+
+const OPTION_KEYS = ["dataDirectory", "mcpUrl", "apiUrl", "toolsDirectory"] as const
 
 export function parseOptions(raw: unknown): RunpodOptions {
   const options = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
-  for (const key of ["dataDirectory", "mcpUrl", "apiUrl"]) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error(`${PLUGIN_ID}: ${key} must be a string`)
+  for (const key of OPTION_KEYS) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error(`${PLUGIN_ID}: ${key} must be a string`)
   for (const key of ["mcpUrl", "apiUrl"]) if (options[key] !== undefined && !/^https?:\/\//.test(options[key] as string)) throw new Error(`${PLUGIN_ID}: ${key} must be an http(s) URL`)
-  return Object.fromEntries(["dataDirectory", "mcpUrl", "apiUrl"].filter(key => options[key] !== undefined).map(key => [key, options[key]])) as RunpodOptions
+  if (options.toolsDirectory !== undefined && !(options.toolsDirectory as string).startsWith("/")) throw new Error(`${PLUGIN_ID}: toolsDirectory must be an absolute path`)
+  return Object.fromEntries(OPTION_KEYS.filter(key => options[key] !== undefined).map(key => [key, options[key]])) as RunpodOptions
 }
 
 const SKILL = fileURLToPath(new URL("../skill/SKILL.md", import.meta.url))
@@ -47,8 +52,11 @@ export function createPlugin(): Plugin.Plugin {
         const options = parseOptions(ctx.options)
         const service = await RunpodService.open(pluginDataDir(PLUGIN_ID, options.dataDirectory), {
           ...(options.mcpUrl && { mcpUrl: options.mcpUrl }), ...(options.apiUrl && { apiUrl: options.apiUrl }),
+          ...(options.toolsDirectory && { toolsDir: options.toolsDirectory }),
         })
         registrations.push({ dispose: () => service.dispose() })
+        // The installer sets up the plugin's own ssh and rsync; this repairs a missing one and removes old versions.
+        void service.tools.ensure().then(() => service.tools.prune()).catch(error => warn("could not install its own ssh and rsync", error))
         const root = sessionRoots(async sessionID => (await ctx.session.get({ sessionID: sessionID as never })).parentID ?? undefined)
         const bridge = new PermissionBridge({ plugin: PLUGIN_ID, policy: service.policy, fallback: defaultEffect, root })
         registrations.push(await bridge.install(ctx.permission as unknown as PermissionHost))

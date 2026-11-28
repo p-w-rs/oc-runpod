@@ -5,7 +5,7 @@ endpoints and jobs, network volumes, templates and billing — plus **SSH and
 rsync into running pods with the agent's own shell**. Spending is guarded: by
 default anything that starts billing, deletes, or changes admin settings asks
 first, and the agent always sees which pods are running and what they cost.
-macOS and Linux; OpenCode 2.2.6+ and Pixi.
+macOS and Linux; the current OpenCode (2.4.2) and Pixi.
 
 ## Accounts and sign-in
 
@@ -56,7 +56,7 @@ writes allow. RunPod's own permissions still apply.
 
 ## Install
 
-Requires [OpenCode](https://opencode.ai) 2.2.6+ (CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
+Requires the current [OpenCode](https://opencode.ai) (2.4.2; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
 git clone https://github.com/p-w-rs/oc-runpod.git && cd oc-runpod
@@ -79,5 +79,5 @@ Updating: `git pull && pixi run --locked install`. Accounts, sign-ins and permis
 
 ```sh
 pixi run --locked test            # fake RunPod (sign-in, MCP, REST) + a real local sshd for ssh/rsync
-pixi run --locked smoke-host      # real OpenCode 2.2.6 CLI, scripted model, fake RunPod and sshd
+pixi run --locked smoke-host      # real OpenCode CLI (pinned in the script), scripted model, fake RunPod and sshd
 ```

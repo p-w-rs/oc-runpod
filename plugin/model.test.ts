@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { classifyAction, classifyRest, defaultEffect, normalizeAccount, podAlias } from "./model.js"
-import { renderPodConfig, sshState } from "./podssh.js"
+import { renderPodConfig, sshState, sshTip } from "./podssh.js"
 import { publicKeyOf } from "./service.js"
 import { inventory } from "./tools.js"
 
@@ -75,4 +75,11 @@ test("inventory shows running pods with cost, uptime and alias (idle reminder)",
   assert.match(text, /team \(ASI R&D Team\): balance \$4,404, 28 pods/)
   assert.match(text, /running: train-1 \(abc, 1× NVIDIA H100, \$1\.79\/hr, up 2\.5h\) ssh alias rp-team-train-1/)
   assert.match(text, /Running pods cost \$1\.79\/hr in total/)
+})
+
+test("the pod alias tip follows only a command that failed", () => {
+  const failed = { output: { exitCode: 255, wallTimeSeconds: 0.1, output: "ssh: Could not resolve hostname rp-team-trainer: nodename nor servname provided" }, content: [{ type: "text", text: "ssh: Could not resolve hostname rp-team-trainer" }] }
+  assert.match(sshTip("ssh rp-team-trainer nvidia-smi", failed)!, /Pod aliases only work with the plugin's config/)
+  assert.equal(sshTip("rsync -a out/ rp-team-trainer:/workspace/", { ...failed, output: { exitCode: 0, wallTimeSeconds: 2, output: "sent 1,024 bytes (rsync)" } }), undefined, "a command that worked gets no tip")
+  assert.equal(sshTip('ssh -F "$RUNPOD_SSH_CONFIG" rp-team-trainer nvidia-smi', failed), undefined, "already uses the plugin's config")
 })

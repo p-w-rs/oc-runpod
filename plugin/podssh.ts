@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
+import { exitCode, RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
 import { podAlias, SSH_KEY, type Account } from "./model.js"
 import { publicKeyOf, type PodRecord, type RunpodService } from "./service.js"
 
@@ -147,7 +147,7 @@ export class PodDirectory {
 
 /** Tip after a failed command that used pod aliases without the plugin's config. */
 export function sshTip(command: string, result: unknown): string | undefined {
-  if (!/\brp-[a-z0-9-]+/.test(command) || REFERENCE.test(command)) return undefined
+  if (exitCode(result) === 0 || !/\brp-[a-z0-9-]+/.test(command) || REFERENCE.test(command)) return undefined
   const text = JSON.stringify(result ?? "")
   if (!/Could not resolve hostname|ssh: connect|Permission denied|rsync/.test(text)) return undefined
   return `Pod aliases only work with the plugin's config: ssh -F "$${SSH_CONFIG_VAR}" <alias>, or rsync -e "ssh -F '$${SSH_CONFIG_VAR}'" …`

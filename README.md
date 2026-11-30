@@ -25,7 +25,7 @@ agent. Removing an account here does not delete the key in RunPod.
 
 | Tool | |
 |---|---|
-| `runpod_list` | Accounts, balances, running pods with $/hr, uptime and SSH alias; also in the tool description, so agents remember to stop pods |
+| `runpod_list` | Accounts, balances, running pods with $/hr, uptime and SSH alias. Sessions that use RunPod also see the running pods in a line at the end of each request, so agents remember to stop them; the tool description itself stays fixed, so prompt caching keeps working |
 | `runpod_find_actions` / `runpod_run` | RunPod's ~120 actions (pods, GPUs, serverless, volumes, templates, billing, logs) |
 | `runpod_rest` | Any REST v2 endpoint |
 | `runpod_ssh_setup` | Adds the plugin's SSH key to an account (keeping other keys) and, per pod, exposes 22/tcp and adds the key (restarts the pod) |

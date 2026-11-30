@@ -26,7 +26,8 @@ type Tool = { name: string; description: string; execute: (input: unknown, conte
 async function host(reply: "approve" | "reject" = "approve", options: Record<string, unknown> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ocrp-"))
   dirs.push(dir)
-  const hooks = { evaluate: [] as any[], before: [] as any[], after: [] as any[], shell: [] as any[] }
+  const hooks = { evaluate: [] as any[], before: [] as any[], after: [] as any[], shell: [] as any[], context: [] as any[] }
+  let reloads = 0
   const transforms: ((editor: any) => void)[] = []
   const skillTransforms: ((editor: any) => void)[] = []
   const tools = new Map<string, Tool>()
@@ -38,7 +39,7 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
   const rebuildSkills = () => { skills.length = 0; for (const transform of skillTransforms) transform({ add: (skill: any) => skills.push(skill) }) }
   const ctx = {
     options: { dataDirectory: dir, toolsDirectory: TOOLS_DIR, mcpUrl: fake.mcpUrl, apiUrl: fake.base, ...options },
-    session: { get: async () => ({ parentID: undefined }), hook: async () => ({ dispose: async () => {} }) },
+    session: { get: async () => ({ parentID: undefined }), hook: async (name: string, callback: any) => name === "context" ? registration(hooks.context, callback) : { dispose: async () => {} } },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
       assert: async (input: any) => {
@@ -50,7 +51,7 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
     },
     tool: {
       transform: async (callback: any) => { transforms.push(callback); rebuild(); return { dispose: async () => { transforms.splice(transforms.indexOf(callback), 1); rebuild() } } },
-      reload: async () => rebuild(),
+      reload: async () => { reloads++; rebuild() },
       hook: async (name: string, callback: any) => registration(name === "execute.before" ? hooks.before : hooks.after, callback),
     },
     shell: { hook: async (_: string, callback: any) => registration(hooks.shell, callback) },
@@ -71,8 +72,8 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
     if (!tool) throw new Error(`no tool ${name}`)
     const c = context(agent)
     let event: any
-    try { event = { tool: name, id: c.id, input, status: "completed", result: await tool.execute(input, c) } }
-    catch (error) { event = { tool: name, id: c.id, input, status: "error", error } }
+    try { event = { tool: name, sessionID: c.sessionID, id: c.id, input, status: "completed", result: await tool.execute(input, c) } }
+    catch (error) { event = { tool: name, sessionID: c.sessionID, id: c.id, input, status: "error", error } }
     await finish(event)
     if (event.status === "error") throw event.error
     const text = event.result.content
@@ -108,7 +109,8 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
     for (let i = 0; i < 500; i++) { const list = await rpc.state({}); if (list.accounts.find((a: { id: string; balance?: number }) => a.id === id)?.balance !== undefined) return; await new Promise(r => setTimeout(r, 30)) }
     throw new Error("sign-in did not settle")
   }
-  return { dir, tools, skills, prompts, call, shell, signIn, cleanup, rpc: () => rpc, policy: () => PolicyStore.open(dir), vault: () => Vault.open({ dir, plugin: PLUGIN_ID }) }
+  const runContext = async (input: any) => { for (const hook of hooks.context) await hook(input); return input }
+  return { dir, tools, skills, prompts, call, shell, signIn, cleanup, context: runContext, reloads: () => reloads, rpc: () => rpc, policy: () => PolicyStore.open(dir), vault: () => Vault.open({ dir, plugin: PLUGIN_ID }) }
 }
 
 test("identity, tools, skill, and safe failure", async () => {
@@ -137,9 +139,22 @@ test("sign in to two contexts (personal and team) from one login; the inventory 
   assert.equal(list.accounts.find((a: { id: string }) => a.id === "personal").pods, 0)
   await new Promise(r => setTimeout(r, 30))
   const description = h.tools.get("runpod_list")!.description
-  assert.match(description, /team \(ASI R&D Team\): balance \$4,404, 2 pods/)
-  assert.match(description, /running: colleague-run \(teampod00001, \$0\.08\/hr, up 1\.0h\) ssh alias rp-team-colleague-run/)
-  assert.match(description, /Running pods cost \$0\.08\/hr in total/)
+  assert.match(description, /team \(ASI R&D Team\): signed in/)
+  assert.doesNotMatch(description, /balance \$|colleague-run|\$0\.08/, "live data stays out of the tool description (it would break every session's prompt cache)")
+  // Sessions that use RunPod see the running pods at the end of each request instead.
+  const request = (messages: unknown[]) => ({ sessionID: "s", model: { providerID: "anthropic", id: "claude-sonnet-5-5" }, system: [], messages, tools: { runpod_list: {}, read: {} } })
+  const fresh = request([{ role: "user", content: [{ type: "text", text: "hello" }] }])
+  await h.context({ ...fresh, sessionID: "other" })
+  assert.equal(fresh.messages.length, 1, "a session that never used RunPod gets nothing")
+  const used = request([{ role: "user", content: [{ type: "text", text: "pods?" }] }, { role: "assistant", content: [{ type: "tool-call", id: "t", name: "runpod_list", input: {} }] }, { role: "tool", content: [{ type: "tool-result", id: "t", name: "runpod_list", result: "{}" }] }])
+  await h.context(used)
+  assert.equal(used.messages.length, 4)
+  assert.match((used.messages.at(-1) as any).content[0].text, /RunPod \(oc-runpod, checked \d+ min ago\): 1 pod running, about \$0\.08\/hr in total: colleague-run \(team, [^)]*\$0\.08\/hr, up 1\.0h\)/)
+  assert.deepEqual((used.messages[2] as any).content[0].cache, { type: "ephemeral" }, "cache pinned to the last stored message")
+  const reloads = h.reloads()
+  await h.call("runpod_refresh", { account: "team" })
+  await new Promise(r => setTimeout(r, 50))
+  assert.equal(h.reloads(), reloads, "a refresh that changes only balances and pods does not reload the tools")
   const key = (await (await h.vault()).get("team", "api-key"))!
   assert.match(key, /^rpa_/)
   assert.ok(!JSON.stringify(list).includes(key), "keys never reach the agent")

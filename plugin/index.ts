@@ -7,7 +7,8 @@ import { defaultEffect, type Discovery } from "./model.js"
 import { PodDirectory, sshTip } from "./podssh.js"
 import { RunpodRpc } from "./rpc.js"
 import { PLUGIN_ID, RunpodService } from "./service.js"
-import { createTools, TOOL_NAMES } from "./tools.js"
+import { appendTail } from "./tail.js"
+import { createTools, runningLine, TOOL_NAMES } from "./tools.js"
 
 export { PLUGIN_ID, SECURE_KIT_VERSION }
 
@@ -99,12 +100,37 @@ export function createPlugin(): Plugin.Plugin {
           skillReady = true
         } catch (error) { warn("skill not registered", error) }
 
+        // Reload only when a tool description or the skill would change (accounts, sign-in, RunPod's guidance), not for
+        // every refresh of balances and pods: each change of the tool list makes providers re-read whole conversations.
         let reloading: Promise<void> | undefined
+        const shown = () => JSON.stringify([tools.map(tool => tool.description()), Object.values(service.store.cached().discovery).map(item => item.instructions ?? "")])
+        let lastShown = shown()
         registrations.push({ dispose: service.store.onChange(() => {
+          const now = shown()
+          if (now === lastShown) return
+          lastShown = now
           reloading ??= Promise.resolve()
             .then(() => Promise.all([ctx.tool.reload(), skillReady ? ctx.skill.reload() : undefined]))
             .then(() => {}).catch(error => warn("tool reload failed", error)).finally(() => { reloading = undefined })
         }) })
+
+        // Sessions that use RunPod see the pods running right now at the end of each request (cost safety).
+        const usedRunpod = new Set<string>()
+        registrations.push(await ctx.tool.hook("execute.after", async event => { if (String(event.tool).startsWith("runpod_")) usedRunpod.add(event.sessionID) }))
+        const mentionsRunpod = (messages: unknown) => Array.isArray(messages) && messages.some(message => {
+          const content = (message as { role?: string; content?: unknown }).content
+          return Array.isArray(content) && content.some(part => { const value = part as { type?: string; name?: unknown }; return value.type === "tool-call" && typeof value.name === "string" && value.name.startsWith("runpod_") })
+        })
+        registrations.push(await ctx.session.hook("context", async input => {
+          try {
+            if (!input.tools || !("runpod_list" in input.tools)) return
+            if (!usedRunpod.has(input.sessionID) && !mentionsRunpod(input.messages)) return
+            usedRunpod.add(input.sessionID)
+            const { accounts, discovery } = service.store.cached()
+            const line = runningLine(accounts, discovery)
+            if (line) appendTail(input.messages as unknown[], [line], (input as { model?: { id?: string } }).model?.id)
+          } catch (error) { warn("running pods line skipped", error) }
+        }))
 
         // Keep the inventory's running pods current (the idle reminder), without blocking anything.
         const timer = setInterval(() => {

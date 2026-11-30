@@ -1,12 +1,12 @@
 {
   "name": "oc-runpod",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "oc-runpod",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "license": "UNLICENSED",
       "os": [
         "darwin",

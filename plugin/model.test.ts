@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { classifyAction, classifyRest, defaultEffect, normalizeAccount, podAlias } from "./model.js"
 import { renderPodConfig, sshState, sshTip } from "./podssh.js"
 import { publicKeyOf } from "./service.js"
-import { inventory } from "./tools.js"
+import { inventory, runningLine } from "./tools.js"
 
 test("accounts: defaults and validation", () => {
   assert.deepEqual(normalizeAccount({ id: "team", team: "ASI R&D Team" }, new Date(0)), { id: "team", auth: "browser", team: "ASI R&D Team", updatedAt: "1970-01-01T00:00:00.000Z" })
@@ -68,13 +68,14 @@ test("public key from a stored private key", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test("inventory shows running pods with cost, uptime and alias (idle reminder)", () => {
-  const text = inventory([{ id: "team", auth: "browser", team: "ASI R&D Team", updatedAt: "" }], {
-    team: { balance: 4403.81, pods: 28, checkedAt: "x", running: [{ id: "abc", name: "train-1", status: "RUNNING", costPerHr: 1.79, gpu: "1× NVIDIA H100", startedAt: new Date(Date.now() - 2.5 * 3_600_000).toISOString() }] },
-  })
-  assert.match(text, /team \(ASI R&D Team\): balance \$4,404, 28 pods/)
-  assert.match(text, /running: train-1 \(abc, 1× NVIDIA H100, \$1\.79\/hr, up 2\.5h\) ssh alias rp-team-train-1/)
-  assert.match(text, /Running pods cost \$1\.79\/hr in total/)
+test("the inventory (tool description) is stable; running pods go in a line at the end of the context", () => {
+  const accounts = [{ id: "team", auth: "browser" as const, team: "ASI R&D Team", updatedAt: "" }]
+  const discovery = { team: { balance: 4403.81, pods: 28, checkedAt: new Date(Date.now() - 3 * 60_000).toISOString(), running: [{ id: "abc", name: "train-1", status: "RUNNING", costPerHr: 1.79, gpu: "1× NVIDIA H100", startedAt: new Date(Date.now() - 2.5 * 3_600_000).toISOString() }] } }
+  const text = inventory(accounts, discovery)
+  assert.match(text, /team \(ASI R&D Team\): signed in/)
+  assert.equal(text, inventory(accounts, { team: { ...discovery.team, balance: 12, pods: 3, running: [] } }), "balances and pods do not change it")
+  assert.match(runningLine(accounts, discovery)!, /^RunPod \(oc-runpod, checked 3 min ago\): 1 pod running, about \$1\.79\/hr in total: train-1 \(team, 1× NVIDIA H100, \$1\.79\/hr, up 2\.5h\)\. Stop the pods you started/)
+  assert.equal(runningLine(accounts, { team: { ...discovery.team, running: [] } }), undefined, "nothing running: no line")
 })
 
 test("the pod alias tip follows only a command that failed", () => {

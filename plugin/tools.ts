@@ -23,27 +23,38 @@ const ACCOUNT = { type: "string", description: "Account id or team name (optiona
 export const USAGE = [
   "Load the 'runpod' skill before non-trivial RunPod work (pods, GPUs, serverless, volumes, SSH).",
   "Manage: runpod_find_actions (keyword, then names=[...] for parameters) → runpod_run. runpod_rest for any REST v2 path.",
-  `Work inside a running pod with your shell: ssh -F "$${SSH_CONFIG_VAR}" <alias> 'cmd'; rsync -e "ssh -F '$${SSH_CONFIG_VAR}'" src <alias>:dst. Aliases are listed below; runpod_ssh_setup fixes pods that are not ready.`,
+  `Work inside a running pod with your shell: ssh -F "$${SSH_CONFIG_VAR}" <alias> 'cmd'; rsync -e "ssh -F '$${SSH_CONFIG_VAR}'" src <alias>:dst. runpod_list shows each running pod's alias; runpod_ssh_setup fixes pods that are not ready.`,
   "Pods cost money while running: state the hourly price before creating or starting one, and stop pods you started when the work is done.",
 ].join("\n")
 
 const hours = (since?: string) => since ? Math.max(0, (Date.now() - Date.parse(since)) / 3_600_000) : undefined
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString("en-US")}`
 
+// The tool description carries only facts that rarely change (accounts, sign-in). Balances, pods and uptimes change all
+// the time, and every change of a tool description makes providers re-read every session's whole conversation; they
+// are in runpod_list's result and, for sessions that use RunPod, in a line at the end of the context (runningLine).
 function describe(account: Account, discovery: Discovery | undefined): string[] {
-  const head = `  ${account.id}${account.team ? ` (${account.team})` : ""}: ${discovery?.checkedAt ? `balance ${discovery.balance !== undefined ? money(discovery.balance) : "?"}, ${discovery.pods ?? "?"} pods` : "not signed in"}${account.label ? ` — ${account.label}` : ""}${discovery?.sshKey === "missing" ? "; plugin SSH key not registered (runpod_ssh_setup)" : ""}${discovery?.error ? ` [problem: ${discovery.error.slice(0, 140)}]` : ""}`
-  const running = (discovery?.running ?? []).map(pod => {
+  const state = discovery?.checkedAt ? "signed in" : "not signed in"
+  return [`  ${account.id}${account.team ? ` (${account.team})` : ""}: ${state}${account.label ? ` — ${account.label}` : ""}${discovery?.error ? ` [problem: ${discovery.error.slice(0, 160)}]` : ""}`]
+}
+
+/** Running pods right now (as of the last check), for the end of the context; undefined when none run. */
+export function runningLine(accounts: readonly Account[], discovery: Record<string, Discovery>, now = Date.now()): string | undefined {
+  const pods = accounts.flatMap(account => (discovery[account.id]?.running ?? []).map(pod => ({ account, pod, checkedAt: discovery[account.id]?.checkedAt })))
+  if (!pods.length) return undefined
+  const burn = pods.reduce((sum, { pod }) => sum + (pod.costPerHr ?? 0), 0)
+  const checked = Math.max(...pods.map(item => Date.parse(item.checkedAt ?? "") || 0))
+  const ago = checked ? Math.round((now - checked) / 60_000) : undefined
+  const list = pods.slice(0, 6).map(({ account, pod }) => {
     const up = hours(pod.startedAt)
-    return `    running: ${pod.name} (${pod.id}${pod.gpu ? `, ${pod.gpu}` : ""}${pod.costPerHr !== undefined ? `, ${money(pod.costPerHr)}/hr` : ""}${up !== undefined ? `, up ${up < 1 ? `${Math.round(up * 60)}m` : `${up.toFixed(1)}h`}` : ""}) ssh alias ${podAlias(account.id, pod)}`
+    return `${pod.name} (${account.id}${pod.gpu ? `, ${pod.gpu}` : ""}${pod.costPerHr !== undefined ? `, ${money(pod.costPerHr)}/hr` : ""}${up !== undefined ? `, up ${up < 1 ? `${Math.round(up * 60)}m` : `${up.toFixed(1)}h`}` : ""})`
   })
-  return [head, ...running.slice(0, 15), ...(running.length > 15 ? [`    …and ${running.length - 15} more running`] : [])]
+  return `RunPod (oc-runpod${ago !== undefined ? `, checked ${ago} min ago` : ""}): ${pods.length} pod${pods.length === 1 ? "" : "s"} running${burn > 0 ? `, about ${money(burn)}/hr in total` : ""}: ${list.join(", ")}${pods.length > 6 ? `, and ${pods.length - 6} more` : ""}. Stop the pods you started once their work is done; leave other people's pods alone.`
 }
 
 export function inventory(accounts: readonly Account[], discovery: Record<string, Discovery>): string {
   if (!accounts.length) return "No RunPod accounts are configured yet. Create one with runpod_account_upsert, then runpod_signin."
-  const burn = accounts.reduce((sum, account) => sum + (discovery[account.id]?.running ?? []).reduce((s, pod) => s + (pod.costPerHr ?? 0), 0), 0)
-  return ["RunPod accounts (each is a personal account or a team):", ...accounts.flatMap(account => describe(account, discovery[account.id])),
-    ...(burn > 0 ? [`  Running pods cost ${money(burn)}/hr in total (as of the last check). Stop pods you started once their work is done.`] : [])].join("\n")
+  return ["RunPod accounts (each is a personal account or a team; runpod_list shows balances and running pods):", ...accounts.flatMap(account => describe(account, discovery[account.id]))].join("\n")
 }
 
 export function searchActions(tools: readonly McpToolInfo[], query: string): McpToolInfo[] {

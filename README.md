@@ -68,6 +68,12 @@ unknown writes ask. Every cell is editable in the GUI (`/runpod`, the
 Review-pane **+** menu, or **Settings → RunPod**); **Allow always** on a prompt
 writes allow. RunPod's own permissions still apply.
 
+## In the terminal
+
+The OpenCode TUI has the same view: type `/runpod` (or pick it in the command palette,
+Ctrl-P). It shows your accounts and teams, browser sign-in or an API key, adding the plugin's SSH key, permissions, and export and import. Secrets are typed into a masked field and go straight to the plugin,
+as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+
 ## Install
 
 Requires the current [OpenCode](https://opencode.ai) (2.4.3; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.

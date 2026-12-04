@@ -22,6 +22,8 @@ after(async () => { await fake.stop(); await sshd.stop(); await Promise.all(dirs
 
 type Effect = "allow" | "ask" | "deny"
 type Tool = { name: string; description: string; execute: (input: unknown, context: unknown) => Promise<{ content: string }> }
+/** The model catalog the hosts list (tests set a model's cache settings here). */
+let catalog: unknown[] = []
 
 async function host(reply: "approve" | "reject" = "approve", options: Record<string, unknown> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ocrp-"))
@@ -40,6 +42,7 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
   const ctx = {
     options: { dataDirectory: dir, toolsDirectory: TOOLS_DIR, mcpUrl: fake.mcpUrl, apiUrl: fake.base, ...options },
     session: { get: async () => ({ parentID: undefined }), hook: async (name: string, callback: any) => name === "context" ? registration(hooks.context, callback) : { dispose: async () => {} } },
+    model: { list: async () => ({ data: catalog }) },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
       assert: async (input: any) => {
@@ -151,6 +154,11 @@ test("sign in to two contexts (personal and team) from one login; the inventory 
   assert.equal(used.messages.length, 4)
   assert.match((used.messages.at(-1) as any).content[0].text, /RunPod \(oc-runpod, checked \d+ min ago\): 1 pod running, about \$0\.08\/hr in total: colleague-run \(team, [^)]*\$0\.08\/hr, up 1\.0h\)/)
   assert.deepEqual((used.messages[2] as any).content[0].cache, { type: "ephemeral" }, "cache pinned to the last stored message")
+  catalog = [{ providerID: "anthropic", id: "claude-sonnet-5-5", settings: { cache: { ttl: "1h" } } }]
+  const hour = request([{ role: "user", content: [{ type: "text", text: "pods?" }] }])
+  await h.context(hour)
+  assert.deepEqual((hour.messages[0] as any).content[0].cache, { type: "ephemeral", ttl: "1h" }, "the pin has the cache lifetime configured for the model, like OpenCode's own breakpoints")
+  catalog = []
   const reloads = h.reloads()
   await h.call("runpod_refresh", { account: "team" })
   await new Promise(r => setTimeout(r, 50))

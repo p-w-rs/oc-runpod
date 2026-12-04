@@ -61,6 +61,8 @@ const calls = [
 const toolResults = []
 const descriptions = []
 const prompts = []
+/** The last message of each agent request (where the running-pods line goes). */
+const lastMessages = []
 let modelRequests = 0
 const server = createServer(async (req, res) => {
   const chunks = []
@@ -72,6 +74,7 @@ const server = createServer(async (req, res) => {
     modelRequests++
     descriptions.push(body.tools.find(tool => tool.function?.name === "runpod_list").function.description)
     prompts.push(JSON.stringify(body.messages ?? []))
+    lastMessages.push(JSON.stringify((body.messages ?? []).at(-1) ?? null))
     toolResults.length = 0
     for (const message of body.messages ?? []) if (message.role === "tool") toolResults.push(typeof message.content === "string" ? message.content : JSON.stringify(message.content))
   }
@@ -124,8 +127,9 @@ try {
   assert.ok(stdout.includes("OC_RUNPOD_SMOKE_COMPLETE"), "run completed")
   assert.doesNotMatch(stderr, /\[oc-runpod\] (disabled|could not|tool reload failed|skill not registered)/, "no plugin warnings")
   assert.match(descriptions[0], /No RunPod accounts are configured yet/)
-  assert.match(descriptions.at(-1), /work \(Acme Team\): balance \$4,404/, "inventory refreshed live")
-  assert.match(descriptions.at(-1), /running: smoke-pod .* ssh alias rp-work-smoke-pod/, "new pod in the inventory")
+  assert.match(descriptions.at(-1), /work \(Acme Team\): signed in/, "inventory refreshed live")
+  assert.doesNotMatch(descriptions.at(-1), /\$\d|smoke-pod/, "live data stays out of the tool description (a change would re-read the whole cached request)")
+  assert.match(lastMessages.at(-1), /RunPod \(oc-runpod[^"]*: \d+ pods? running[^"]*smoke-pod \(work/, "the running pods are in a line at the end of the request")
   assert.match(prompts[0], /runpod/, "the runpod skill is offered")
   const all = toolResults.join("\n")
   assert.match(all, /"status": "done"/, "browser sign-in completed")

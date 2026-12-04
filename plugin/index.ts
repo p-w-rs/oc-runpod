@@ -7,7 +7,7 @@ import { defaultEffect, type Discovery } from "./model.js"
 import { PodDirectory, sshTip } from "./podssh.js"
 import { RunpodRpc } from "./rpc.js"
 import { PLUGIN_ID, RunpodService } from "./service.js"
-import { appendTail } from "./tail.js"
+import { appendTail, lifetimes, type ModelRef } from "./tail.js"
 import { createTools, runningLine, TOOL_NAMES } from "./tools.js"
 
 export { PLUGIN_ID, SECURE_KIT_VERSION }
@@ -121,6 +121,8 @@ export function createPlugin(): Plugin.Plugin {
           const content = (message as { role?: string; content?: unknown }).content
           return Array.isArray(content) && content.some(part => { const value = part as { type?: string; name?: unknown }; return value.type === "tool-call" && typeof value.name === "string" && value.name.startsWith("runpod_") })
         })
+        // The cache pin in front of the line carries the lifetime OpenCode gives its own cache breakpoints for the model.
+        const lifetimeOf = lifetimes(() => (ctx.model as unknown as { list(input: unknown): Promise<unknown> }).list({ types: ["chat"] }))
         registrations.push(await ctx.session.hook("context", async input => {
           try {
             if (!input.tools || !("runpod_list" in input.tools)) return
@@ -128,7 +130,9 @@ export function createPlugin(): Plugin.Plugin {
             usedRunpod.add(input.sessionID)
             const { accounts, discovery } = service.store.cached()
             const line = runningLine(accounts, discovery)
-            if (line) appendTail(input.messages as unknown[], [line], (input as { model?: { id?: string } }).model?.id)
+            if (!line) return
+            const model = (input as { model?: ModelRef }).model
+            appendTail(input.messages as unknown[], [line], model?.id, await lifetimeOf(model))
           } catch (error) { warn("running pods line skipped", error) }
         }))
 

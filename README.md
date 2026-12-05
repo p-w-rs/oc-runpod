@@ -5,7 +5,7 @@ endpoints and jobs, network volumes, templates and billing — plus **SSH and
 rsync into running pods with the agent's own shell**. Spending is guarded: by
 default anything that starts billing, deletes, or changes admin settings asks
 first, and the agent always sees which pods are running and what they cost.
-macOS and Linux; the current OpenCode (2.4.3) and Pixi.
+macOS and Linux; the current OpenCode (2.4.5) and Pixi.
 
 ## Accounts and sign-in
 
@@ -76,7 +76,7 @@ as in the desktop app; the agent only learns that they are set. The desktop app 
 
 ## Install
 
-Requires the current [OpenCode](https://opencode.ai) (2.4.3; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
+Requires the current [OpenCode](https://opencode.ai) (2.4.5; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
 pixi exec git clone https://github.com/p-w-rs/oc-runpod.git && cd oc-runpod   # git from conda-forge

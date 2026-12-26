@@ -9,7 +9,7 @@ import { API_KEY, DEFAULT_API, DEFAULT_MCP, SECRET_NAMES, SSH_KEY, type Account,
 import { AccountStore } from "./store.js"
 
 export const PLUGIN_ID = "oc-runpod"
-export const VERSION = "1.2.0"
+export const VERSION = "1.2.1"
 const SERVICE = "Runpod"
 const run = promisify(execFile)
 /** The plugin's own ssh, scp, sftp and rsync: a locked Pixi environment described in tools/ next to the plugin. */

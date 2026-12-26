@@ -1,3 +1,6 @@
+import { readFile as readBundleFile, stat as statBundle, writeFile as writeBundleFile } from "node:fs/promises"
+import { homedir as bundleHome } from "node:os"
+import { isAbsolute as isAbsoluteBundle, join as joinBundle } from "node:path"
 import { createHash } from "node:crypto"
 import { decryptBundle, diffRecords, encryptBundle, validName, type EntityPolicy, type SecretValue } from "oc-secure-kit"
 import { CAPABILITIES, defaultEffect, mergeAccount, normalizeAccount, SECRET_NAMES, validAccountId, type Account } from "./model.js"
@@ -109,7 +112,7 @@ export function createAdmin(deps: AdminDeps) {
     return { removed: account.id }
   }
 
-  async function exportBundle(input: { passphrase: string }) {
+  async function exportBundle(input: { passphrase: string; save?: boolean }) {
     const { accounts, settings } = await service.store.exportAll()
     const ids = Object.keys(accounts)
     const payload: BundlePayload = {
@@ -118,7 +121,9 @@ export function createAdmin(deps: AdminDeps) {
       secrets: (await service.vault.values()).filter(item => ids.includes(item.entity)),
     }
     const content = await encryptBundle({ plugin: PLUGIN_ID, schemaVersion: BUNDLE_VERSION, payload }, input.passphrase, deps.cost ? { cost: deps.cost } : {})
-    return { name: `oc-runpod-${new Date().toISOString().slice(0, 10)}.ocbundle`, content, counts: { accounts: ids.length, secrets: payload.secrets.length } }
+    const name = `oc-runpod-${new Date().toISOString().slice(0, 10)}.ocbundle`
+    if (input.save) return { name, path: await saveDownload(name, content), counts: { accounts: ids.length, secrets: payload.secrets.length } }
+    return { name, content, counts: { accounts: ids.length, secrets: payload.secrets.length } }
   }
 
   async function open(content: string, passphrase: string) {
@@ -136,15 +141,15 @@ export function createAdmin(deps: AdminDeps) {
     return { payload: { accounts, ...(raw.defaultAccount && accounts[raw.defaultAccount] && { defaultAccount: raw.defaultAccount }), permissions, secrets }, createdAt: header.createdAt }
   }
 
-  async function previewImport(input: { content: string; passphrase: string }): Promise<ImportPreview> {
-    const { payload, createdAt } = await open(input.content, input.passphrase)
+  async function previewImport(input: BundleInput): Promise<ImportPreview> {
+    const { payload, createdAt } = await open(await bundleText(input), input.passphrase)
     const current = await service.store.exportAll()
     const strip = (items: Record<string, Account>) => Object.fromEntries(Object.entries(items).map(([id, { updatedAt: _, ...rest }]) => [id, rest]))
     return { createdAt, accounts: diffRecords(strip(current.accounts), strip(payload.accounts)), secrets: payload.secrets.length, permissionEntities: Object.keys(payload.permissions).length }
   }
 
-  async function applyImport(input: { content: string; passphrase: string; mode: "merge" | "replace" }) {
-    const { payload } = await open(input.content, input.passphrase)
+  async function applyImport(input: BundleInput & { mode: "merge" | "replace" }) {
+    const { payload } = await open(await bundleText(input), input.passphrase)
     if (input.mode === "replace") for (const account of await service.store.list()) { await service.vault.deleteEntity(account.id); await service.policy.removeEntity(account.id) }
     await service.store.importAll({ accounts: payload.accounts, ...(payload.defaultAccount && { settings: { defaultAccount: payload.defaultAccount } }) }, input.mode === "replace")
     await service.vault.importValues(payload.secrets, [...new Set(payload.secrets.map(item => item.entity))])
@@ -173,4 +178,31 @@ export function createAdmin(deps: AdminDeps) {
     signOut: async (input: { id: string }) => { await service.signOut(await requireAccount(input.id)); return { signedOut: input.id } },
     setDefault: async (input: { id: string | null }) => ({ defaultAccount: (await service.store.setSettings({ defaultAccount: input.id ?? undefined })).defaultAccount ?? null }),
   }
+}
+
+type BundleInput = { content?: string; path?: string; passphrase: string }
+const MAX_BUNDLE_BYTES = 64 * 1024 * 1024
+
+/** The bundle text, given directly or as a file on this computer (the Desktop app picks the file, the server reads it). */
+async function bundleText(input: BundleInput): Promise<string> {
+  if (typeof input.content === "string") return input.content
+  if (!input.path) throw new Error("Choose a bundle file")
+  const path = input.path.startsWith("~/") ? joinBundle(bundleHome(), input.path.slice(2)) : input.path
+  if (!isAbsoluteBundle(path)) throw new Error("Give the bundle file's full path")
+  const info = await statBundle(path).catch(() => { throw new Error(`No file at ${path}`) })
+  if (!info.isFile()) throw new Error(`${path} is not a file`)
+  if (info.size > MAX_BUNDLE_BYTES) throw new Error(`${path} is too large for a bundle`)
+  return readBundleFile(path, "utf8")
+}
+
+/** Writes an export into the Downloads folder (never over an existing file) and returns its path. */
+async function saveDownload(name: string, content: string): Promise<string> {
+  const folder = joinBundle(bundleHome(), "Downloads")
+  const dot = name.lastIndexOf(".")
+  for (let n = 0; n < 100; n++) {
+    const path = joinBundle(folder, n ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : name)
+    try { await writeBundleFile(path, content, { flag: "wx", mode: 0o600 }); return path }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error }
+  }
+  throw new Error(`Could not find a free file name in ${folder}`)
 }

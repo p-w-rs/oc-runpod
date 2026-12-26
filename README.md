@@ -16,7 +16,7 @@ and `team`.
 | `auth` | How |
 |---|---|
 | `browser` (default) | "Sign in with Runpod": select the account/team in the console's account menu first, then authorize. RunPod creates an API key for that account/team. |
-| `apikey` | Create a key in the console (Settings → API keys) and enter it in the GUI or with `pixi run key-set <account>`. |
+| `apikey` | Create a key in the console (Settings → API keys) and enter it in Settings › Accounts or with `pixi run key-set <account>`. |
 
 Keys never expire on their own; they are stored encrypted and never shown to the
 agent. Removing an account here does not delete the key in RunPod.
@@ -64,15 +64,16 @@ Per account, for pods, serverless, storage, templates/keys/billing and other
 actions: read, change, **create/start (costs)**, delete, admin; plus SSH into
 pods and edit/remove account. Defaults: reads, changes (including stopping
 pods) and SSH run; creating or starting billable resources, deleting, admin and
-unknown writes ask. Every cell is editable in the GUI (`/runpod`, the
-Review-pane **+** menu, or **Settings → RunPod**); **Allow always** on a prompt
+unknown writes ask. Every cell is editable in the RunPod tab of **Settings › Accounts**
+in the Desktop app, or with
+`/runpod` in the terminal; **Allow always** on a prompt
 writes allow. RunPod's own permissions still apply.
 
 ## In the terminal
 
 The OpenCode TUI has the same view: type `/runpod` (or pick it in the command palette,
 Ctrl-P). It shows your accounts and teams, browser sign-in or an API key, adding the plugin's SSH key, permissions, and export and import. Secrets are typed into a masked field and go straight to the plugin,
-as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+as in the desktop app; the agent only learns that they are set.
 
 ## Install
 
@@ -83,7 +84,9 @@ pixi exec git clone https://github.com/p-w-rs/oc-runpod.git && cd oc-runpod   # 
 pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → RunPod** (or `/runpod` in a session) and add an account, or from a terminal: `pixi run signin personal`.
+OpenCode picks up the change by itself (or use `/reload`).
+Then open **Settings › Accounts › RunPod** (or `/runpod` in a
+session) and add an account, or from a terminal: `pixi run signin personal`.
 Agents can also set things up for you when you ask.
 
 ```sh

@@ -1,6 +1,8 @@
 import type { Rpc } from "@opencode/plugin/rpc"
 
 const output = {} as const
+/** A handler that throws answers with its message (shown to the user), not the server's generic "RPC call failed". */
+const errors = { failed: { type: "object" } } as const
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false }) as const
 const sessionID = { type: "string", minLength: 1, maxLength: 200 }
 const id = { type: "string", minLength: 1, maxLength: 64 }
@@ -8,28 +10,28 @@ const id = { type: "string", minLength: 1, maxLength: 64 }
 export const RunpodRpc = {
   id: "oc-runpod.admin",
   methods: {
-    state: { input: object({ sessionID }), output },
+    state: { input: object({ sessionID }), output, errors },
     setCells: {
       input: object({
         expectedRevision: { type: "integer", minimum: 0 }, sessionID,
         changes: { type: "array", maxItems: 200, items: object({ entity: { type: "string" }, capability: { type: "string" }, effect: { enum: ["allow", "ask", "deny", null] }, agent: { type: "string" }, session: { type: "boolean" } }, ["entity", "capability", "effect"]) },
       }, ["changes"]),
-      output,
+      output, errors,
     },
-    createAccount: { input: object({ id, auth: { enum: ["browser", "apikey"] }, team: { type: "string" } }, ["id"]), output },
-    setTeam: { input: object({ id, team: { type: ["string", "null"] } }, ["id", "team"]), output },
-    setKey: { input: object({ id, key: { type: "string", minLength: 1, maxLength: 4096 } }, ["id", "key"]), output },
-    registerSshKey: { input: object({ id }, ["id"]), output },
-    removeAccount: { input: object({ id }, ["id"]), output },
-    signIn: { input: object({ id }, ["id"]), output },
-    completeSignIn: { input: object({ id, url: { type: "string", maxLength: 8192 } }, ["id", "url"]), output },
-    cancelSignIn: { input: object({ id }, ["id"]), output },
-    refresh: { input: object({ id }, ["id"]), output },
-    signOut: { input: object({ id }, ["id"]), output },
-    setDefault: { input: object({ id: { type: ["string", "null"] } }, ["id"]), output },
-    exportBundle: { input: object({ passphrase: { type: "string" } }, ["passphrase"]), output },
-    previewImport: { input: object({ content: { type: "string", maxLength: 67108864 }, passphrase: { type: "string" } }, ["content", "passphrase"]), output },
-    applyImport: { input: object({ content: { type: "string", maxLength: 67108864 }, passphrase: { type: "string" }, mode: { enum: ["merge", "replace"] } }, ["content", "passphrase", "mode"]), output },
+    createAccount: { input: object({ id, auth: { enum: ["browser", "apikey"] }, team: { type: "string" } }, ["id"]), output, errors },
+    setTeam: { input: object({ id, team: { type: ["string", "null"] } }, ["id", "team"]), output, errors },
+    setKey: { input: object({ id, key: { type: "string", minLength: 1, maxLength: 4096 } }, ["id", "key"]), output, errors },
+    registerSshKey: { input: object({ id }, ["id"]), output, errors },
+    removeAccount: { input: object({ id }, ["id"]), output, errors },
+    signIn: { input: object({ id }, ["id"]), output, errors },
+    completeSignIn: { input: object({ id, url: { type: "string", maxLength: 8192 } }, ["id", "url"]), output, errors },
+    cancelSignIn: { input: object({ id }, ["id"]), output, errors },
+    refresh: { input: object({ id }, ["id"]), output, errors },
+    signOut: { input: object({ id }, ["id"]), output, errors },
+    setDefault: { input: object({ id: { type: ["string", "null"] } }, ["id"]), output, errors },
+    exportBundle: { input: object({ passphrase: { type: "string" }, save: { type: "boolean" } }, ["passphrase"]), output, errors },
+    previewImport: { input: object({ content: { type: "string", maxLength: 67108864 }, path: { type: "string", minLength: 1, maxLength: 4000 }, passphrase: { type: "string" } }, ["passphrase"]), output, errors },
+    applyImport: { input: object({ content: { type: "string", maxLength: 67108864 }, path: { type: "string", minLength: 1, maxLength: 4000 }, passphrase: { type: "string" }, mode: { enum: ["merge", "replace"] } }, ["passphrase", "mode"]), output, errors },
   },
   events: {},
 } as const satisfies Rpc.PortableDefinition

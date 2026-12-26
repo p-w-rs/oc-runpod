@@ -22,7 +22,7 @@ await check("vendored secure-kit checksum", async () => {
   if (actual !== expected) throw new Error(`${name} does not match SHA256SUMS`)
   return name
 })
-await check("GUI bundle built", async () => { await access(join(root, "dist", "gui-experimental.cjs")); return "dist/gui-experimental.cjs" })
+await check("Desktop part", async () => { await access(join(root, "gui", "plugin.toml")); return "gui/plugin.toml" })
 await check("installed snapshot", async () => {
   const { releasesDir, verifyRelease } = await import("./install.mjs")
   let state = {}
